@@ -1,0 +1,246 @@
+import os
+import re
+import time
+from typing import ClassVar
+
+from nanobot.agent.runner import AgentRunner, AgentRunSpec
+from nanobot.agent.tools.base import Tool
+from nanobot.agent.tools.registry import ToolRegistry
+from nanobot.providers.base import LLMProvider, LLMResponse, ToolCallRequest
+from nanobot.utils.llm_runtime import LLMRuntime
+
+from ops import execute, lookup, stats, template
+from store import (
+    Conflict,
+    Parcel,
+    Staff,
+    Task,
+    Ticket,
+    item,
+    log,
+    rows,
+    select,
+    transaction,
+    uid,
+)
+
+MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+KEY = os.getenv("GEMINI_API_KEY")
+TOOLS = {
+    "inventory": "查询各 SKU 库存、预警、近七日出仓",
+    "dispatch": "查询待打印、出仓状态及拣货清单",
+    "lookup": "精确查询订单、包裹、运单和退货",
+    "appeal": "查询退件状态并按已确认的瑕疵准备英文草稿",
+    "sync": "员工明确要求同步时，增量同步订单",
+    "progress": "查询任务执行状态",
+}
+
+
+def route(q, context):
+    if re.search(
+        r"退款|打款|转账|付款|支付|提现|价格|收款|refund|pay\b|withdraw|transfer",
+        q,
+        re.IGNORECASE,
+    ):
+        return "blocked", ""
+    match = re.search(
+        r"(?<![a-z0-9])(?:RT\d+|PK\d+|TT\d+|\d{10,30}|[a-f0-9]{16})(?![a-z0-9])",
+        q,
+        re.IGNORECASE,
+    )
+    code = match[0] if match else context
+    if "同步" in q and not re.search("不要|禁止|取消|别同步", q):
+        return "sync", ""
+    if "进度" in q and re.fullmatch("[a-f0-9]{16}", code):
+        return "progress", code
+    if "申诉" in q or "草稿" in q:
+        return "appeal", code
+    if re.search("库存|预警|销量|补货|可售", q):
+        return "inventory", ""
+    if re.search("打印|拣货|发货|出仓", q) and not match:
+        return "dispatch", ""
+    return "lookup", code
+
+
+class Local(LLMProvider):
+    def __init__(self, choice):
+        super().__init__(provider_name="offline")
+        self.choice = choice
+
+    def get_default_model(self):
+        return "offline-rules"
+
+    async def chat(self, messages, **kwargs):
+        if messages[-1]["role"] == "tool":
+            return LLMResponse(content=str(messages[-1]["content"]))
+        name, code = self.choice
+        return LLMResponse(
+            content="",
+            tool_calls=[ToolCallRequest(uid(), name, {"code": code})],
+            finish_reason="tool_calls",
+        )
+
+
+def business(task, name, code):
+    if name == "sync":
+        if route(task.question, task.context)[0] != "sync":
+            return "请明确输入“同步订单”。"
+        result = execute(task.actor, "sync", {}, task.id)
+        return (
+            f"新增 {result['added']} 个包裹。未同步店铺：{result['offline'] or '无'}。"
+        )
+    with transaction() as s:
+        if name == "inventory":
+            return "\n".join(
+                f"{x['sku']} {x['name']} · 可售 {x['free']} · 预占 {x['held']} · 近7日出仓 {x['sales']}"
+                + (" ⚠ 低库存" if x["free"] <= x["low"] else "")
+                for x in stats(s)
+            )
+        if name == "dispatch":
+            from collections import Counter
+
+            packs = rows(s, Parcel)
+            c = Counter(p.state for p in packs)
+            pick = Counter()
+            for p in packs:
+                if p.state == "待打印":
+                    pick.update(p.lines)
+            return (
+                " · ".join(f"{k} {v}" for k, v in c.items())
+                + "\n待打印拣货："
+                + str(dict(pick))
+                + "。请在发货页核对后打印。"
+            )
+        if not code:
+            return "请提供完整单号或选中具体单据。"
+        if name == "progress":
+            t = item(s, Task, code)
+            return t.state if t.actor == task.actor else "请核对任务号"
+        if name == "appeal":
+            t = item(s, Ticket, code)
+            return f"{t.id} · {t.shop} · {t.appeal} {t.feedback}\n" + (
+                template(t) if t.defect and t.defect != "正常" else "请先人工核验瑕疵。"
+            )
+        r = lookup(s, code)
+        if r["verified"]:
+            x = r["returns"][0]
+            return f"Mock 退件 {x['id']} · {x['shop']} · {x['sku']} × {x['qty']} · {x['tracking']}\n请在退货页核验原单。"
+        if len(r["packages"]) == 1 and not r["returns"]:
+            p = r["packages"][0]
+            return f"Mock {p['shop']} · {p['order']} · {p['tracking']} · {p['lines']} · {p['state']}"
+        return "没有唯一可核验的记录，请人工核对。"
+
+
+class ShopTool(Tool):
+    parameters: ClassVar[dict] = {
+        "type": "object",
+        "properties": {
+            "code": {
+                "type": "string",
+                "description": "用户提供的完整编号或当前单据，无则空字符串",
+            }
+        },
+        "additionalProperties": False,
+    }
+
+    def __init__(self, name, task, outputs):
+        self._name = name
+        self.task = task
+        self.outputs = outputs
+
+    @property
+    def name(self):
+        return self._name
+
+    @property
+    def description(self):
+        return TOOLS[self.name]
+
+    async def execute(self, code=""):
+        if self.outputs:
+            return "已取得本次结果，请停止。"
+        start = time.monotonic()
+        code = code or self.task.context
+        if code and code != route(self.task.question, self.task.context)[1]:
+            result = "编号不在当前输入中，请提供完整单号。"
+        else:
+            try:
+                result = business(self.task, self.name, code)
+            except Conflict as e:
+                result = str(e)
+        self.outputs.append(result)
+        with transaction(True) as s:
+            log(
+                s,
+                self.task.actor,
+                "工具 " + self.name,
+                self.task.id,
+                {
+                    "code": ("…" + code[-4:]) if code else "",
+                    "ms": round(1000 * (time.monotonic() - start)),
+                    "result": result[:80] if not code else "见授权会话",
+                    "model": MODEL if KEY else "offline-rules",
+                },
+                trace=self.task.id,
+            )
+        return result
+
+
+async def run(task):
+    choice = route(task.question, task.context)
+    if choice[0] == "blocked":
+        return "禁止执行财务操作。"
+    registry = ToolRegistry()
+    outputs = []
+    for name in TOOLS:
+        registry.register(ShopTool(name, task, outputs))
+    provider = Local(choice)
+    with transaction() as s:
+        pref = s.get(Staff, task.actor)
+        history = s.scalars(
+            select(Task)
+            .where(Task.actor == task.actor, Task.state == "done", Task.at <= task.at)
+            .order_by(Task.at.desc())
+            .limit(4)
+        ).all()
+        previous = [t.question for t in reversed(history)]
+        preference = pref.preference if pref else ""
+    if KEY:
+        from nanobot.providers.openai_compat_provider import OpenAICompatProvider
+
+        provider = OpenAICompatProvider(
+            api_key=KEY,
+            api_base="https://generativelanguage.googleapis.com/v1beta/openai/",
+            default_model=MODEL,
+        )
+    runtime = LLMRuntime.capture(
+        provider, provider.get_default_model(), context_window_tokens=32000
+    )
+    messages = [
+        {
+            "role": "system",
+            "content": "仓库助手。仅调用一个匹配的工具，禁止财务操作，禁止猜编号。历史仅供参考。工具返回后停止。",
+        },
+        {
+            "role": "user",
+            "content": f"历史问题 {previous}，偏好 {preference}，当前单据 {task.context}，本次请求 {task.question}",
+        },
+    ]
+    result = await AgentRunner().run(
+        AgentRunSpec(
+            messages,
+            registry,
+            runtime,
+            3,
+            5000,
+            session_key="shop:" + task.actor,
+            consolidate_history=compact,
+        )
+    )
+    if result.error and not outputs:
+        raise RuntimeError("模型请求失败")
+    return "\n".join(outputs) or "请提供明确的查单、库存、同步或申诉请求。"
+
+
+async def compact(*args, **kwargs):
+    return None
