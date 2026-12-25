@@ -201,7 +201,7 @@ def test_agent_guard():
     t.question = "查库存"
     assert "HP-BK" in asyncio.run(run(t))
     with transaction() as s:
-        assert [e.kind for e in rows(s, Event) if e.trace == t.id] == ["工具 inventory"]
+        assert [e.kind for e in rows(s, Event) if e.trace == t.id] == ["权限拒绝", "工具 inventory"]
 
 
 def test_worker_replay():

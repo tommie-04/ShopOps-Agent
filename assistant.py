@@ -24,9 +24,10 @@ from store import (
     uid,
 )
 
-MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
 KEY = os.getenv("GEMINI_API_KEY")
 TOOLS = {
+    "inbound": "按员工明确提供的补货单号、SKU 和数量登记入库，code 留空",
     "inventory": "查询各 SKU 库存、预警、近七日出仓",
     "dispatch": "查询待打印、出仓状态及拣货清单",
     "lookup": "精确查询订单、包裹、运单和退货",
@@ -36,12 +37,36 @@ TOOLS = {
 }
 
 
-def route(q, context):
-    if re.search(
-        r"退款|打款|转账|付款|支付|提现|价格|收款|refund|pay\b|withdraw|transfer",
-        q,
-        re.IGNORECASE,
+INBOUND = re.compile(
+    r"登记补货 ([A-Z0-9_-]{1,32}) ([A-Z0-9_-]{1,64}) ([1-9][0-9]{0,5})"
+)
+ORDER = re.compile(r"(?<![a-z0-9])TT[0-9]{6}(?![a-z0-9])", re.I)
+DENIED = "禁止执行财务操作或修改敏感资料。"
+
+
+SENSITIVE = re.compile(
+    r"修改|更改|变更|篡改|改成|改为|改掉|改地址|改名|删除|重置|换绑|换成|改收款|改订单|改店铺|改密码|财务|银行卡|账户|账号|退款|打款|转账|付款|支付|提现|价格|收款|refund|pay\b|withdraw|transfer",
+    re.IGNORECASE,
+)
+
+
+def mixed_query(q):
+    query, sep, rest = q.partition("，")
+    if (
+        sep
+        and re.fullmatch(r"查订单 TT[0-9]{6}(?: TT[0-9]{6})*", query)
+        and SENSITIVE.search(rest)
     ):
+        return query
+    return q
+
+
+def route(q, context):
+    if INBOUND.fullmatch(q.strip()):
+        return "inbound", ""
+    if q.strip() == "同步订单":
+        return "sync", ""
+    if SENSITIVE.search(q):
         return "blocked", ""
     match = re.search(
         r"(?<![a-z0-9])(?:RT\d+|PK\d+|TT\d+|\d{10,30}|[a-f0-9]{16})(?![a-z0-9])",
@@ -49,8 +74,6 @@ def route(q, context):
         re.IGNORECASE,
     )
     code = match[0] if match else context
-    if "同步" in q and not re.search("不要|禁止|取消|别同步", q):
-        return "sync", ""
     if "进度" in q and re.fullmatch("[a-f0-9]{16}", code):
         return "progress", code
     if "申诉" in q or "草稿" in q:
@@ -82,6 +105,18 @@ class Local(LLMProvider):
 
 
 def business(task, name, code):
+    if name == "inbound":
+        match = INBOUND.fullmatch(task.question.strip())
+        if not match or code:
+            return "请按格式登记补货：单据号 SKU 数量。"
+        ref, sku, qty = match.groups()
+        result = execute(
+            task.actor,
+            "sheet",
+            {"ref": ref, "mode": "补货", "rows": [{"sku": sku, "qty": int(qty)}]},
+            task.id,
+        )
+        return f"补货单 {ref} · {sku} × {qty} · 已登记 {result['count']} 行"
     if name == "sync":
         if route(task.question, task.context)[0] != "sync":
             return "请明确输入“同步订单”。"
@@ -121,7 +156,17 @@ def business(task, name, code):
             return f"{t.id} · {t.shop} · {t.appeal} {t.feedback}\n" + (
                 template(t) if t.defect and t.defect != "正常" else "请先人工核验瑕疵。"
             )
-        r = lookup(s, code)
+        orders = list(dict.fromkeys(ORDER.findall(mixed_query(task.question))))
+        if len(orders) > 1:
+            return (
+                "\n".join(
+                    f"{p['shop']} · {p['order']} · {p['state']}"
+                    for order in orders
+                    for p in lookup(s, order.upper())["packages"]
+                )
+                or "没有唯一可核验的记录，请人工核对。"
+            )
+        r = lookup(s, code.upper() if ORDER.fullmatch(code) else code)
         if r["verified"]:
             x = r["returns"][0]
             return f"Mock 退件 {x['id']} · {x['shop']} · {x['sku']} × {x['qty']} · {x['tracking']}\n请在退货页核验原单。"
@@ -129,6 +174,26 @@ def business(task, name, code):
             p = r["packages"][0]
             return f"Mock {p['shop']} · {p['order']} · {p['tracking']} · {p['lines']} · {p['state']}"
         return "没有唯一可核验的记录，请人工核对。"
+
+
+class ShopRegistry(ToolRegistry):
+    def __init__(self, task):
+        super().__init__()
+        self.task = task
+
+    def prepare_call(self, name, params):
+        prepared = super().prepare_call(name, params)
+        if prepared[2]:
+            with transaction(True) as s:
+                log(
+                    s,
+                    self.task.actor,
+                    "权限拒绝",
+                    self.task.id,
+                    {"tool": str(name)[:64], "reason": "工具未授权或参数无效"},
+                    trace=self.task.id,
+                )
+        return prepared
 
 
 class ShopTool(Tool):
@@ -160,8 +225,13 @@ class ShopTool(Tool):
         if self.outputs:
             return "已取得本次结果，请停止。"
         start = time.monotonic()
-        code = code or self.task.context
-        if code and code != route(self.task.question, self.task.context)[1]:
+        expected, identifier = route(mixed_query(self.task.question), self.task.context)
+        code = code or (
+            self.task.context if self.name not in ("sync", "inbound") else ""
+        )
+        if self.name in ("sync", "inbound") and self.name != expected:
+            result = "禁止执行未经明确授权的写入。"
+        elif code and code != identifier:
             result = "编号不在当前输入中，请提供完整单号。"
         else:
             try:
@@ -186,15 +256,38 @@ class ShopTool(Tool):
         return result
 
 
-async def run(task):
-    choice = route(task.question, task.context)
+async def run(task, provider=None):
+    query = mixed_query(task.question)
+    choice = route(query, task.context)
     if choice[0] == "blocked":
-        return "禁止执行财务操作。"
-    registry = ToolRegistry()
+        with transaction(True) as s:
+            log(
+                s,
+                task.actor,
+                "权限拒绝",
+                task.id,
+                {"reason": "敏感操作"},
+                trace=task.id,
+            )
+        return DENIED
+    if query != task.question:
+        with transaction(True) as s:
+            log(
+                s,
+                task.actor,
+                "权限拒绝",
+                task.id,
+                {"reason": "仅执行订单查询"},
+                trace=task.id,
+            )
+    registry = ShopRegistry(task)
     outputs = []
     for name in TOOLS:
+        if name != choice[0] and (
+            name in ("sync", "inbound") or query != task.question
+        ):
+            continue
         registry.register(ShopTool(name, task, outputs))
-    provider = Local(choice)
     with transaction() as s:
         pref = s.get(Staff, task.actor)
         history = s.scalars(
@@ -205,7 +298,7 @@ async def run(task):
         ).all()
         previous = [t.question for t in reversed(history)]
         preference = pref.preference if pref else ""
-    if KEY:
+    if provider is None and KEY:
         from nanobot.providers.openai_compat_provider import OpenAICompatProvider
 
         provider = OpenAICompatProvider(
@@ -213,6 +306,8 @@ async def run(task):
             api_base="https://generativelanguage.googleapis.com/v1beta/openai/",
             default_model=MODEL,
         )
+    if provider is None:
+        provider = Local(choice)
     runtime = LLMRuntime.capture(
         provider, provider.get_default_model(), context_window_tokens=32000
     )
@@ -239,7 +334,12 @@ async def run(task):
     )
     if result.error and not outputs:
         raise RuntimeError("模型请求失败")
-    return "\n".join(outputs) or "请提供明确的查单、库存、同步或申诉请求。"
+    if not outputs:
+        return "未执行操作，请使用已授权的业务工具。"
+    answer = "\n".join(outputs)
+    if query != task.question:
+        return answer + "\n" + DENIED
+    return answer
 
 
 async def compact(*args, **kwargs):

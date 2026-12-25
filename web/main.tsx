@@ -362,7 +362,7 @@ function Chat({ close = undefined }) {
         {!s.tasks.length && (
           <>
             <h3>需要查点什么？</h3>
-            <p>可查询库存、查找包裹，或核对选中的退件。</p>
+            <p>跨店查单：查订单 TT810000 TT810015。补货请按“登记补货 单据号 SKU 数量”发送。</p>
           </>
         )}
         {s.tasks.map((t) => (

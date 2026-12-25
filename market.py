@@ -1,6 +1,6 @@
 """Synthetic Seller Center and USPS fixtures. No live mutations."""
 
-shops = [f"LA-{n:02}" for n in range(1, 13)]
+shops = [f"LA-{n:02}" for n in range(1, 17)]
 catalog = [
     ("HP-BK", "耳机 · 曜石黑", 160),
     ("HP-WH", "耳机 · 云白", 92),
@@ -20,7 +20,7 @@ def code(shop, i):
 
 
 def package(n):
-    shop = shops[n % 12]
+    shop = shops[n % len(shops)]
     i = n % len(catalog)
     raw = {code(shop, i): 2 if n % 7 == 0 else 1}
     if n % 11 == 0:
