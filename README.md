@@ -56,7 +56,7 @@ npm run build
 DATABASE_URL=mysql+pymysql://USER:PASSWORD@127.0.0.1:3306/shopops?charset=utf8mb4
 REDIS_URL=redis://127.0.0.1:6379/0
 STAFF_JSON='{"tommie":"replace-one","mia":"replace-two"}'
-GEMINI_MODEL=gemini-3.1-flash-lite
+GEMINI_MODEL=gemini-3.5-flash-lite
 ```
 
 - 设置 `GEMINI_API_KEY` 后，nanobot 通过 Gemini 兼容接口选工具，图片分析走 generateContent。对话请求包含近期问题、偏好、单据上下文和工具结果。只使用合成或授权脱敏数据。原始面单先在本地服务识别，模型分析前由员工手动裁剪、预览并确认。

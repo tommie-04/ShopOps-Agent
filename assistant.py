@@ -24,7 +24,7 @@ from store import (
     uid,
 )
 
-MODEL = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 KEY = os.getenv("GEMINI_API_KEY")
 TOOLS = {
     "inbound": "按员工明确提供的补货单号、SKU 和数量登记入库，code 留空",
