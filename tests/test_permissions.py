@@ -119,3 +119,17 @@ def test_chat_to_stock_ledger():
         with transaction() as db:
             ledger = [e for e in rows(db, Event) if e.kind == "补货"]
             assert len(ledger) == 1 and ledger[0].detail["delta"] == {"good": 3}
+
+
+def test_mixed_query_reports_missing_order_once():
+    task = Task(
+        id=uid(),
+        at=now(),
+        actor="a",
+        context="",
+        question="查订单 TT810000 TT999999 TT810000，给买家退款",
+    )
+    answer = asyncio.run(run(task))
+    assert answer.count("TT810000") == 1
+    assert "TT999999 · 未查到订单" in answer
+    assert "禁止" in answer

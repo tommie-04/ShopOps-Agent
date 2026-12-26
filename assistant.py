@@ -156,16 +156,18 @@ def business(task, name, code):
             return f"{t.id} · {t.shop} · {t.appeal} {t.feedback}\n" + (
                 template(t) if t.defect and t.defect != "正常" else "请先人工核验瑕疵。"
             )
-        orders = list(dict.fromkeys(ORDER.findall(mixed_query(task.question))))
+        orders = dict.fromkeys(
+            order.upper() for order in ORDER.findall(mixed_query(task.question))
+        )
         if len(orders) > 1:
-            return (
-                "\n".join(
-                    f"{p['shop']} · {p['order']} · {p['state']}"
-                    for order in orders
-                    for p in lookup(s, order.upper())["packages"]
-                )
-                or "没有唯一可核验的记录，请人工核对。"
-            )
+            lines = []
+            for order in orders:
+                packages = lookup(s, order)["packages"]
+                if not packages:
+                    lines.append(f"{order} · 未查到订单，请人工核对。")
+                for p in packages:
+                    lines.append(f"{p['shop']} · {p['order']} · {p['state']}")
+            return "\n".join(lines)
         r = lookup(s, code.upper() if ORDER.fullmatch(code) else code)
         if r["verified"]:
             x = r["returns"][0]
