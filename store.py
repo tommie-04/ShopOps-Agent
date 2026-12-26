@@ -14,6 +14,7 @@ from sqlalchemy import (
     String,
     Text,
     create_engine,
+    delete,
     select,
     update,
 )
@@ -46,6 +47,12 @@ engine = create_engine(
 class Base(DeclarativeBase):
     def data(self):
         return {c.name: getattr(self, c.name) for c in self.__table__.columns}
+
+
+class GeminiSpend(Base):
+    __tablename__ = "gemini_spend"
+    date = col(String(10), primary_key=True)
+    nanodollars = col(BigInteger, nullable=False)
 
 
 class Settings(Base):
@@ -140,6 +147,10 @@ class Command(Base):
     result = col(JSON)
 
 
+HISTORY_SECONDS = 90 * 86400
+IDLE_SECONDS = 30 * 60
+
+
 class Task(Base):
     __tablename__ = "agent_task"
     id = col(String(64), primary_key=True)
@@ -204,3 +215,36 @@ def item(s, cls, key):
 
 def rows(s, cls):
     return s.scalars(select(cls)).all()
+
+
+def recent_turns(s, task):
+    previous = s.scalars(
+        select(Task)
+        .where(
+            Task.actor == task.actor,
+            Task.state == "done",
+            Task.id != task.id,
+            Task.at <= task.at,
+            Task.at > task.at - HISTORY_SECONDS,
+        )
+        .order_by(Task.at.desc(), Task.id.desc())
+        .limit(4)
+    )
+    turns = []
+    last = task.at
+    for turn in previous:
+        if last - turn.at >= IDLE_SECONDS:
+            break
+        turns.append(turn)
+        last = turn.at
+    return reversed(turns)
+
+
+def purge_history(timestamp):
+    with transaction(True) as s:
+        s.execute(
+            delete(Task).where(
+                Task.at <= timestamp - HISTORY_SECONDS,
+                Task.state.in_(("done", "failed")),
+            )
+        )

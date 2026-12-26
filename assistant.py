@@ -7,8 +7,10 @@ from nanobot.agent.runner import AgentRunner, AgentRunSpec
 from nanobot.agent.tools.base import Tool
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.providers.base import LLMProvider, LLMResponse, ToolCallRequest
+from nanobot.providers.openai_compat_provider import OpenAICompatProvider
 from nanobot.utils.llm_runtime import LLMRuntime
 
+from budget import OUTPUT_LIMIT, reserve, settle
 from ops import execute, lookup, stats, template
 from store import (
     Conflict,
@@ -19,7 +21,7 @@ from store import (
     item,
     log,
     rows,
-    select,
+    recent_turns,
     transaction,
     uid,
 )
@@ -83,6 +85,29 @@ def route(q, context):
     if re.search("打印|拣货|发货|出仓", q) and not match:
         return "dispatch", ""
     return "lookup", code
+
+
+class WarehouseGemini(OpenAICompatProvider):
+    chat_stream = LLMProvider.chat_stream
+    calls = 0
+    stopped = ""
+
+    async def chat(self, messages, **kwargs):
+        if self.calls >= 3:
+            self.stopped = "已达到本轮 3 次模型调用上限"
+            return LLMResponse(content=self.stopped)
+        try:
+            date = reserve(self.get_default_model())
+        except Conflict as exc:
+            self.stopped = str(exc)
+            return LLMResponse(content=self.stopped)
+        self.calls += 1
+        kwargs["max_tokens"] = OUTPUT_LIMIT
+        response = await super().chat(messages, **kwargs)
+        usage = response.usage
+        if usage and usage.reported_tokens:
+            settle(date, usage.input_tokens, usage.total_tokens, usage.output_tokens)
+        return response
 
 
 class Local(LLMProvider):
@@ -292,18 +317,10 @@ async def run(task, provider=None):
         registry.register(ShopTool(name, task, outputs))
     with transaction() as s:
         pref = s.get(Staff, task.actor)
-        history = s.scalars(
-            select(Task)
-            .where(Task.actor == task.actor, Task.state == "done", Task.at <= task.at)
-            .order_by(Task.at.desc())
-            .limit(4)
-        ).all()
-        previous = [t.question for t in reversed(history)]
+        history = list(recent_turns(s, task))
         preference = pref.preference if pref else ""
     if provider is None and KEY:
-        from nanobot.providers.openai_compat_provider import OpenAICompatProvider
-
-        provider = OpenAICompatProvider(
+        provider = WarehouseGemini(
             api_key=KEY,
             api_base="https://generativelanguage.googleapis.com/v1beta/openai/",
             default_model=MODEL,
@@ -312,17 +329,24 @@ async def run(task, provider=None):
         provider = Local(choice)
     runtime = LLMRuntime.capture(
         provider, provider.get_default_model(), context_window_tokens=32000
-    )
+    ).with_generation_overrides(max_tokens=OUTPUT_LIMIT)
     messages = [
         {
             "role": "system",
             "content": "仓库助手。仅调用一个匹配的工具，禁止财务操作，禁止猜编号。历史仅供参考。工具返回后停止。",
         },
+    ]
+    for turn in history:
+        messages.extend([
+            {"role": "user", "content": turn.question},
+            {"role": "assistant", "content": turn.answer},
+        ])
+    messages.append(
         {
             "role": "user",
-            "content": f"历史问题 {previous}，偏好 {preference}，当前单据 {task.context}，本次请求 {task.question}",
+            "content": f"偏好 {preference}，当前单据 {task.context}，本次请求 {task.question}",
         },
-    ]
+    )
     result = await AgentRunner().run(
         AgentRunSpec(
             messages,
@@ -330,10 +354,13 @@ async def run(task, provider=None):
             runtime,
             3,
             5000,
+            finalize_on_max_iterations=False,
             session_key="shop:" + task.actor,
             consolidate_history=compact,
         )
     )
+    if not outputs and isinstance(provider, WarehouseGemini) and provider.stopped:
+        return provider.stopped
     if result.error and not outputs:
         raise RuntimeError("模型请求失败")
     if not outputs:

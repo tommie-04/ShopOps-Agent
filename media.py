@@ -10,6 +10,7 @@ from reportlab.graphics.barcode.code128 import Code128
 from reportlab.pdfgen.canvas import Canvas
 
 from assistant import KEY, MODEL
+from budget import OUTPUT_LIMIT, reserve, settle
 from store import Conflict, require
 
 
@@ -54,12 +55,14 @@ def vision(im, kind):
             }
         },
     ]
+    date = reserve(MODEL)
     r = httpx.post(
         f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",
         headers={"x-goog-api-key": KEY},
         json={
             "contents": [{"parts": parts}],
             "generationConfig": {
+                "maxOutputTokens": OUTPUT_LIMIT,
                 "responseMimeType": "application/json",
                 "responseSchema": {
                     "type": "OBJECT",
@@ -71,7 +74,11 @@ def vision(im, kind):
         timeout=35,
     )
     r.raise_for_status()
-    return json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])[
+    body = r.json()
+    if usage := body.get("usageMetadata"):
+        settle(date, usage["promptTokenCount"], usage["totalTokenCount"],
+               usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0))
+    return json.loads(body["candidates"][0]["content"]["parts"][0]["text"])[
         "observation"
     ][:500]
 

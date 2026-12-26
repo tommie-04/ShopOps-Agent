@@ -25,6 +25,7 @@ from store import (
     Settings,
     Staff,
     Task,
+    HISTORY_SECONDS,
     Ticket,
     day,
     item,
@@ -119,7 +120,7 @@ def state(user=authenticated):
         ev = s.scalars(select(Event).order_by(Event.id.desc()).limit(500)).all()
         chats = s.scalars(
             select(Task)
-            .where(Task.actor == user)
+            .where(Task.actor == user, Task.at > now() - HISTORY_SECONDS)
             .order_by(Task.at.desc(), Task.id.desc())
             .limit(50)
         ).all()

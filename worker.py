@@ -22,6 +22,7 @@ from store import (
     item,
     log,
     now,
+    purge_history,
     select,
     transaction,
     uid,
@@ -142,7 +143,12 @@ async def serve():
         except ResponseError as e:
             if "BUSYGROUP" not in str(e):
                 raise
+    next_cleanup = 0
     while True:
+        timestamp = now()
+        if timestamp >= next_cleanup:
+            purge_history(timestamp)
+            next_cleanup = timestamp + 3600
         schedule(datetime.now(LA))
         key = publish()
         if queue:

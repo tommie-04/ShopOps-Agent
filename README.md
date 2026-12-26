@@ -144,7 +144,7 @@ STAFF_JSON='{"tommie":"replace-one","mia":"replace-two"}'
 GEMINI_MODEL=gemini-3.5-flash-lite
 ```
 
-- 设置 `GEMINI_API_KEY` 后，nanobot 通过 Gemini 兼容接口选工具，图片分析走 generateContent。对话请求包含近期问题、偏好、单据上下文和工具结果。只使用合成或授权脱敏数据。原始面单先在本地服务识别，模型分析前由员工手动裁剪、预览并确认。
+- 设置 `GEMINI_API_KEY` 后，nanobot 通过 Gemini 兼容接口选工具，图片分析走 generateContent。网页和飞书按员工共享历史。模型最多读取最近 4 轮问答，提问间隔达到 30 分钟时重新开始。历史保留 90 天，Worker 每小时清理到期的已结束任务。聊天与图片分析共享每日 5 美元预算。只使用合成或授权脱敏数据。原始面单先在本地服务识别，模型分析前由员工手动裁剪、预览并确认。
 - 飞书私聊回调为 `POST /api/feishu`，使用未加密事件格式和验证令牌。需要 `FEISHU_TOKEN`、`FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`FEISHU_USERS`。最后一项是 open_id 到员工账号的 JSON 映射。接入真实飞书前还需 HTTPS 回调、应用权限、签名验证和正式身份管理。本机演示未公开该入口。
 - `demo.py` 启动一个 Web 进程和一个 Worker。分进程运行时先完成建表，再执行 `.venv/bin/uvicorn main:app --port 8712` 和 `.venv/bin/python worker.py`。会话保存在单个 Web 进程内。仓库中的截图和样例均来自模拟环境。
 - 默认每 SKU 预警线 15 件，未扫件 24 小时，临期提前 48 小时，模拟退件的申诉期为 3 天。可售天数按前 7 个完整洛杉矶自然日实际出仓计算。以上为演示参数。真实平台期限和纸型待核验。
