@@ -319,6 +319,8 @@ def action(s, user, op, d):
                     t.defect in DEFECTS and (not b + c or t.defect != "正常"),
                     "请核对瑕疵原因",
                 )
+                if t.defect == "商品不符":
+                    require(a == 0 and c == 0, "商品不符，不能计入原 SKU 的合格或翻新库存")
                 change(
                     s,
                     user,
@@ -379,13 +381,38 @@ DEFECTS = {
     "商品污损": "The item was returned with visible stains.",
     "使用痕迹": "The item shows signs of prior use.",
     "缺件": "The warehouse inspection confirmed missing components.",
+    "商品损坏无法二次销售": "The returned item is damaged and cannot be resold.",
+    "商品不符": "The returned item does not match the product sold in this order.",
     "功能损坏": "The item failed the warehouse functionality check.",
 }
 
 
+def appeal_templates(t):
+    if not t.defect or t.defect == "正常":
+        return {}
+    reasons = {t.defect: DEFECTS[t.defect]}
+    if t.defect == "包装破损":
+        reasons["包装及商品损坏，无法二次销售"] = (
+            "Both the packaging and the item were damaged on return. "
+            "The item can no longer be sold."
+        )
+    if t.defect == "缺件":
+        reasons["缺少充电线"] = (
+            "The charging cable included in the original shipment was missing from the return."
+        )
+    if t.defect == "商品不符":
+        reasons["退回非本店商品"] = (
+            "The returned item differs from the original order and is not a product sold by our store."
+        )
+    return {
+        name: f"Return {t.id}: {reason} Please review the return label and inspection photos and consider reimbursement for this loss."
+        for name, reason in reasons.items()
+    }
+
+
 def template(t):
     require(t.defect in DEFECTS and t.defect != "正常", "请先确认瑕疵")
-    return f"Return {t.id}: {DEFECTS[t.defect]} Please review the return label and inspection evidence for this case and consider reimbursement of the applicable return shipping costs."
+    return appeal_templates(t)[t.defect]
 
 
 def execute(user, op, d, key):

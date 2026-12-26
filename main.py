@@ -15,7 +15,7 @@ import feishu
 import market
 import media
 from assistant import KEY
-from ops import DEFECTS, execute, init, lookup, stats, template
+from ops import DEFECTS, appeal_templates, execute, init, lookup, stats
 from store import (
     DATA,
     Command,
@@ -145,7 +145,7 @@ def state(user=authenticated):
             "tickets": [
                 dict(
                     **t.data(),
-                    suggestion=template(t) if t.defect and t.defect != "正常" else "",
+                    templates=appeal_templates(t),
                 )
                 for t in rows(s, Ticket)
             ],

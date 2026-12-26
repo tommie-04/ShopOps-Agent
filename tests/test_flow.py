@@ -201,7 +201,10 @@ def test_agent_guard():
     t.question = "查库存"
     assert "HP-BK" in asyncio.run(run(t))
     with transaction() as s:
-        assert [e.kind for e in rows(s, Event) if e.trace == t.id] == ["权限拒绝", "工具 inventory"]
+        assert [e.kind for e in rows(s, Event) if e.trace == t.id] == [
+            "权限拒绝",
+            "工具 inventory",
+        ]
 
 
 def test_worker_replay():
@@ -281,3 +284,36 @@ def test_http():
         assert c.get("/api/pdf/" + key).content.startswith(b"%PDF")
         assert c.get("/api/export").content.startswith(b"PK")
         assert c.post("/api/action/refund", json={"key": uid()}).status_code == 409
+
+
+@pytest.mark.parametrize(
+    "defect,choice,phrase",
+    [
+        ("包装破损", "包装及商品损坏，无法二次销售", "can no longer be sold"),
+        ("商品损坏无法二次销售", "商品损坏无法二次销售", "cannot be resold"),
+        ("缺件", "缺少充电线", "charging cable"),
+        ("商品不符", "退回非本店商品", "not a product sold by our store"),
+    ],
+)
+def test_appeal_templates(defect, choice, phrase):
+    receive()
+    if defect == "商品不符":
+        with pytest.raises(Conflict):
+            call(
+                "grade",
+                items=[dict(**ver(ticket()), good=2, repair=0, scrap=0, defect=defect)],
+            )
+    call(
+        "grade", items=[dict(**ver(ticket()), good=0, repair=0, scrap=2, defect=defect)]
+    )
+    with TestClient(app, headers={"X-ShopOps": "1"}) as client:
+        client.post(
+            "/api/login", json={"name": "a", "password": "alpha"}
+        ).raise_for_status()
+        options = client.get("/api/state").json()["tickets"][0]["templates"]
+    assert phrase in options[choice]
+    if choice != defect:
+        assert phrase not in options[defect]
+    call("draft", **ver(ticket()), draft=options[choice])
+    assert ticket().draft == options[choice]
+    assert ticket().appeal == "待复核"

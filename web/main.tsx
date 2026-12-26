@@ -1128,7 +1128,7 @@ function Vision({ file, kind, onRead }) {
 }
 function Ticket({ t, initial }) {
   const { s, act, load } = useApp();
-  const [draft, edit] = useState(t.draft || t.suggestion),
+  const [draft, edit] = useState(t.draft || t.templates[t.defect] || ""),
     [file, set] = useState<File>(initial),
     [kind, choose] = useState(initial ? "面单" : "商品"),
     [analysis, note] = useState("");
@@ -1235,13 +1235,29 @@ function Ticket({ t, initial }) {
           )}
         </>
       )}
-      <p>需面单照片和商品或包装损坏照片。请核对英文理由。</p>
+      <p>请上传面单和商品证据照片，核对英文理由后提交。</p>
+      {t.templates[t.defect] && (
+        <label>
+          英文申诉模板{" "}
+          <select
+            disabled={locked}
+            value={Object.keys(t.templates).find((name) => t.templates[name] === draft) || ""}
+            onChange={(e) => edit(t.templates[e.target.value])}
+          >
+            <option value="" disabled>自定义草稿</option>
+            {Object.keys(t.templates).map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+        </label>
+      )}
       <textarea
+        aria-label="英文申诉草稿"
         value={draft}
         disabled={locked}
         onChange={(e) => edit(e.target.value)}
       />
-      {!locked && (
+      {!locked && t.templates[t.defect] && (
         <div className="bar">
           <button onClick={() => act("draft", { ...version(t), draft })}>
             保存草稿
