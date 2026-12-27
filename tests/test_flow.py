@@ -292,6 +292,7 @@ def test_http():
         ("包装破损", "包装及商品损坏，无法二次销售", "can no longer be sold"),
         ("商品损坏无法二次销售", "商品损坏无法二次销售", "cannot be resold"),
         ("缺件", "缺少充电线", "charging cable"),
+        ("缺件", "缺少充电器", "charger"),
         ("商品不符", "退回非本店商品", "not a product sold by our store"),
     ],
 )

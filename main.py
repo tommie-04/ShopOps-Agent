@@ -15,7 +15,7 @@ import feishu
 import market
 import media
 from assistant import KEY
-from ops import DEFECTS, appeal_templates, execute, init, lookup, stats
+from ops import DEFECTS, appeal_templates, execute, init, lookup, original_order, stats
 from store import (
     DATA,
     Command,
@@ -147,6 +147,7 @@ def state(user=authenticated):
                 dict(
                     **t.data(),
                     templates=appeal_templates(t),
+                    original_order=original_order(t.parcel),
                 )
                 for t in rows(s, Ticket)
             ],
@@ -232,7 +233,7 @@ def pdf(key: str, user=authenticated):
 @app.post("/api/scan")
 def scan(file: UploadFile, user=authenticated):
     im = media.photo(file.file.read(8000001))
-    return {"codes": media.decode(im), "size": im.size}
+    return media.scan_label(im)
 
 
 @app.post("/api/vision")

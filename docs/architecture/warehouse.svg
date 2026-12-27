@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 252" width="1120" height="252" role="img">
+<title>订单履约与共享库存</title>
+<rect width="1120" height="252" rx="20" fill="#f3f6fb"/>
+<g font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Arial, PingFang SC, Microsoft YaHei, sans-serif" text-anchor="middle">
+<g transform="translate(0 24)"><rect x="20" width="130" height="90" rx="12" fill="#2358bd"/><text x="85" y="34" fill="white" font-size="14" letter-spacing="2">01</text><text x="85" y="64" fill="white" font-size="20" font-weight="650">订单</text>
+<g transform="translate(174 0)"><rect width="199.5" height="90" rx="12" fill="#fff" stroke="#d7e1ec"/><text x="99.75" y="38" font-size="21" fill="#172b46" font-weight="650">16 家店铺</text><text x="99.75" y="66" font-size="17" fill="#475d78">增量同步包裹</text></g>
+<g transform="translate(415.5 0)"><path d="M-34 45h24m-7 -7 7 7 -7 7" fill="none" stroke="#2358bd" stroke-width="2.5" stroke-linejoin="round"/><rect width="199.5" height="90" rx="12" fill="#fff" stroke="#d7e1ec"/><text x="99.75" y="38" font-size="21" fill="#172b46" font-weight="650">跨店 SKU 映射</text><text x="99.75" y="66" font-size="17" fill="#475d78">备注与异常分流</text></g>
+<g transform="translate(657 0)"><path d="M-34 45h24m-7 -7 7 7 -7 7" fill="none" stroke="#2358bd" stroke-width="2.5" stroke-linejoin="round"/><rect width="199.5" height="90" rx="12" fill="#fff" stroke="#d7e1ec"/><text x="99.75" y="38" font-size="21" fill="#172b46" font-weight="650">按款式合并拣货</text><text x="99.75" y="66" font-size="17" fill="#475d78">批量生成面单 PDF</text></g>
+<g transform="translate(898.5 0)"><path d="M-34 45h24m-7 -7 7 7 -7 7" fill="none" stroke="#2358bd" stroke-width="2.5" stroke-linejoin="round"/><rect width="199.5" height="90" rx="12" fill="#fff" stroke="#d7e1ec"/><text x="99.75" y="38" font-size="21" fill="#172b46" font-weight="650">仓库交接</text><text x="99.75" y="66" font-size="17" fill="#475d78">登记出仓时间</text></g>
+</g>
+<g transform="translate(0 138)"><rect x="20" width="130" height="90" rx="12" fill="#087660"/><text x="85" y="34" fill="white" font-size="14" letter-spacing="2">02</text><text x="85" y="64" fill="white" font-size="20" font-weight="650">库存</text>
+<g transform="translate(174 0)"><rect width="199.5" height="90" rx="12" fill="#fff" stroke="#d7e1ec"/><text x="99.75" y="38" font-size="21" fill="#172b46" font-weight="650">库存台账</text><text x="99.75" y="66" font-size="17" fill="#475d78">合格、预占、可售</text></g>
+<g transform="translate(415.5 0)"><path d="M-34 45h24m-7 -7 7 7 -7 7" fill="none" stroke="#087660" stroke-width="2.5" stroke-linejoin="round"/><rect width="199.5" height="90" rx="12" fill="#fff" stroke="#d7e1ec"/><text x="99.75" y="38" font-size="21" fill="#172b46" font-weight="650">同步预占</text><text x="99.75" y="66" font-size="17" fill="#475d78">按仓库 SKU 汇总</text></g>
+<g transform="translate(657 0)"><path d="M-34 45h24m-7 -7 7 7 -7 7" fill="none" stroke="#087660" stroke-width="2.5" stroke-linejoin="round"/><rect width="199.5" height="90" rx="12" fill="#fff" stroke="#d7e1ec"/><text x="99.75" y="38" font-size="21" fill="#172b46" font-weight="650">取消或交接</text><text x="99.75" y="66" font-size="17" fill="#475d78">释放预占或扣减实存</text></g>
+<g transform="translate(898.5 0)"><path d="M-34 45h24m-7 -7 7 7 -7 7" fill="none" stroke="#087660" stroke-width="2.5" stroke-linejoin="round"/><rect width="199.5" height="90" rx="12" fill="#fff" stroke="#d7e1ec"/><text x="99.75" y="38" font-size="21" fill="#172b46" font-weight="650">库存流水</text><text x="99.75" y="66" font-size="17" fill="#475d78">单据、员工与数量</text></g>
+</g>
+</g>
+</svg>

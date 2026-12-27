@@ -82,7 +82,7 @@ def route(q, context):
         return "appeal", code
     if re.search("库存|预警|销量|补货|可售", q):
         return "inventory", ""
-    if re.search("打印|拣货|发货|出仓", q) and not match:
+    if re.search("打印|拣货|发货|出仓|多少.*单|工作量", q) and not match:
         return "dispatch", ""
     return "lookup", code
 
@@ -151,10 +151,15 @@ def business(task, name, code):
         )
     with transaction() as s:
         if name == "inventory":
+            items = stats(s)
+            if "预警" in task.question or "低库存" in task.question:
+                items = [x for x in items if x["free"] <= x["low"]]
+                if not items:
+                    return "所有 SKU 均高于预警线。"
             return "\n".join(
                 f"{x['sku']} {x['name']} · 可售 {x['free']} · 预占 {x['held']} · 近7日出仓 {x['sales']}"
                 + (" ⚠ 低库存" if x["free"] <= x["low"] else "")
-                for x in stats(s)
+                for x in items
             )
         if name == "dispatch":
             from collections import Counter
@@ -165,12 +170,11 @@ def business(task, name, code):
             for p in packs:
                 if p.state == "待打印":
                     pick.update(p.lines)
-            return (
-                " · ".join(f"{k} {v}" for k, v in c.items())
-                + "\n待打印拣货："
-                + str(dict(pick))
-                + "。请在发货页核对后打印。"
-            )
+            summary = " · ".join(f"{k} {v}" for k, v in c.items())
+            if not pick:
+                return summary + "\n当前没有待打印包裹。"
+            details = " · ".join(f"{sku} × {n}" for sku, n in pick.most_common())
+            return f"{summary}\n待拣货 {len(pick)} 款，共 {sum(pick.values())} 件\n{details}"
         if not code:
             return "请提供完整单号或选中具体单据。"
         if name == "progress":
@@ -196,10 +200,11 @@ def business(task, name, code):
         r = lookup(s, code.upper() if ORDER.fullmatch(code) else code)
         if r["verified"]:
             x = r["returns"][0]
-            return f"Mock 退件 {x['id']} · {x['shop']} · {x['sku']} × {x['qty']} · {x['tracking']}\n请在退货页核验原单。"
+            return f"退件 {x['id']} · {x['shop']} · {x['sku']} × {x['qty']} · {x['tracking']}\n请在退货页核验原单。"
         if len(r["packages"]) == 1 and not r["returns"]:
             p = r["packages"][0]
-            return f"Mock {p['shop']} · {p['order']} · {p['tracking']} · {p['lines']} · {p['state']}"
+            goods = " · ".join(f"{sku} × {n}" for sku, n in p["lines"].items())
+            return f"{p['shop']} · {p['order']} · {p['state']}\n{goods or p['issue']}\n运单 {p['tracking']}"
         return "没有唯一可核验的记录，请人工核对。"
 
 

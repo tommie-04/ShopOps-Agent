@@ -78,7 +78,9 @@ def test_match_eval(monkeypatch):
 @pytest.mark.parametrize(
     "q,ctx,tool,phrase",
     [
-        ("库存预警", "", "inventory", "HP-BK"),
+        ("查库存", "", "inventory", "HP-BK"),
+        ("库存预警", "", "inventory", "CASE-P"),
+        ("明早有多少单要处理？", "", "dispatch", "待拣货"),
         ("打印清单", "", "dispatch", "拣货"),
         ("帮我查TT810001", "", "lookup", "LA-02"),
         ("这个订单", "PK10000", "lookup", "TT810000"),

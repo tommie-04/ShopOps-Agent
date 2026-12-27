@@ -557,3 +557,56 @@ aside {
     min-width: 0;
   }
 }
+.segment {
+  display: inline-flex;
+  padding: 4px;
+  border-radius: 10px;
+  background: #edf2fa;
+}
+.segment button {
+  background: none;
+  border: none;
+  color: #586c89;
+  padding: 6px 12px;
+}
+.segment [aria-pressed="true"] {
+  color: #194fbc;
+  background: white;
+  box-shadow: 0 1px 4px #102d5a16;
+}
+.bars { overflow-x: auto; }
+.bars div { min-width: max-content; }
+.bars i { background: linear-gradient(#356ee8, #81a6ff); }
+.traceLink {
+  border: 0;
+  color: #486691;
+  padding: 3px 0;
+  font-size: 12px;
+}
+.traceLink svg { width: 14px; }
+.match, .timeline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin: 18px 0;
+}
+.match div, .timeline div { flex: 1 0 max-content; }
+.timeline div {
+  border-top: 3px solid #2c69df;
+  padding: 12px;
+  background: #f5f8fc;
+  border-radius: 6px;
+}
+.timeline .blocked { border-color: #e08c31; background: #fff7ed; }
+.note { white-space: pre-line; }
+.metrics button > span > svg {
+  height: 30px;
+  width: 30px;
+  padding: 6px;
+  border-radius: 8px;
+  background: #eef4ff;
+}
+.metrics button:nth-child(2) span svg { background: #def7f0; }
+.metrics button:nth-child(3) span svg { background: #f3ecff; }
+.metrics button:last-child span svg { background: #fff3dc; }

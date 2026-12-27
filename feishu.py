@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import hmac
 import json
@@ -6,7 +7,7 @@ import os
 import httpx
 from fastapi import HTTPException
 
-from media import decode, photo
+from media import photo, scan_label
 from store import Task, require, transaction
 
 ids = json.loads(os.getenv("FEISHU_USERS", "{}"))
@@ -51,8 +52,8 @@ async def ingest(body):
             )
             r = await c.get(url, headers=await auth(c), params={"type": "image"})
             r.raise_for_status()
-            codes = decode(photo(r.content))
-            q = codes[0]["text"] if len(codes) == 1 else "请人工核对面单"
+            scan = await asyncio.to_thread(scan_label, photo(r.content))
+            q = scan["tracking"] or "请人工核对面单"
     elif msg["message_type"] == "text":
         q = content["text"][:500]
     else:

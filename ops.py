@@ -127,6 +127,10 @@ def sync(s, user):
     return {"added": len(added), "batch": batch, "offline": cfg.offline}
 
 
+def original_order(parcel):
+    return "TT-HIST-" + parcel.split("-")[-1]
+
+
 def lookup(s, q):
     require(q and len(q) <= 64, "请输入完整编号")
     matches = s.scalars(
@@ -145,13 +149,13 @@ def lookup(s, q):
     if not returns:
         returns = [r for r in market.candidates(q) if r["shop"] != offline]
     for r in returns:
-        r["original_order"] = "TT-HIST-" + r["parcel"].split("-")[-1]
+        r["original_order"] = original_order(r["parcel"])
     return {
         "packages": [x.data() for x in matches],
         "returns": returns,
         "verified": len(returns) == 1 and not matches and (bool(cached) or not offline),
         "missing": offline if not cached else "",
-        "source": "Mock · Seller Center → Returns → Tracking Number",
+        "source": "店铺退货记录 · 运单号匹配",
     }
 
 
@@ -400,6 +404,7 @@ def appeal_templates(t):
         reasons["缺少充电线"] = (
             "The charging cable included in the original shipment was missing from the return."
         )
+        reasons["缺少充电器"] = "The charger supplied with the product was missing from the returned package."
     if t.defect == "商品不符":
         reasons["退回非本店商品"] = (
             "The returned item differs from the original order and is not a product sold by our store."

@@ -1,8 +1,12 @@
 import base64
 import io
 import json
+import re
+from functools import lru_cache
 
 import httpx
+import numpy as np
+from rapidocr_onnxruntime import RapidOCR
 import zxingcpp
 from openpyxl import Workbook, load_workbook
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -11,7 +15,8 @@ from reportlab.pdfgen.canvas import Canvas
 
 from assistant import KEY, MODEL
 from budget import OUTPUT_LIMIT, reserve, settle
-from store import Conflict, require
+from ops import lookup
+from store import Conflict, require, transaction
 
 
 def photo(content):
@@ -35,6 +40,46 @@ def decode(im):
         }
         for r in results
     ]
+
+
+@lru_cache(maxsize=1)
+def ocr_engine():
+    return RapidOCR(intra_op_num_threads=2, inter_op_num_threads=1)
+
+
+def printed_numbers(im):
+    lines, _ = ocr_engine()(np.asarray(im))
+    numbers = set()
+    for _, text, score in lines or []:
+        number = re.sub(r"[\s-]", "", text)
+        if score >= 0.90 and re.fullmatch(r"[0-9]{10,30}", number):
+            numbers.add(number)
+    return numbers
+
+
+def matched_returns(numbers):
+    with transaction() as s:
+        matches = set()
+        for number in numbers:
+            if not number or len(number) > 64:
+                continue
+            result = lookup(s, number)
+            if result["verified"] and result["returns"][0]["tracking"] == number:
+                matches.add(number)
+        return matches
+
+
+def scan_label(im):
+    codes = decode(im)
+    barcode_matches = matched_returns([code["text"] for code in codes])
+    if len(codes) == 1 and barcode_matches:
+        return {"codes": codes, "size": im.size, "tracking": codes[0]["text"], "source": "ZXing"}
+
+    candidates = matched_returns(printed_numbers(im))
+    # Do not select one package when the photo contains conflicting return numbers.
+    if len(candidates) == 1 and len(candidates | barcode_matches) == 1:
+        return {"codes": codes, "size": im.size, "tracking": candidates.pop(), "source": "OCR"}
+    return {"codes": codes, "size": im.size, "tracking": "", "source": "manual"}
 
 
 def vision(im, kind):

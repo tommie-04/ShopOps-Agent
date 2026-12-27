@@ -232,6 +232,7 @@ function App() {
     select(id);
     nav(false);
     if (innerWidth < 1200) toggle(false);
+    document.querySelector(".body")?.scrollTo(0, 0);
   }
   const views = [
       Home,
@@ -301,7 +302,7 @@ function App() {
               <Menu />
             </button>
             <strong>{sections[page]}</strong>
-            <span className="chip warn">Mock 环境</span>
+            <span className="chip good">演示仓</span>
             <span className="push" />
             <small className="desktop">洛杉矶 · {s.day}</small>
             <a href="/api/export" title="导出 Excel">
@@ -328,7 +329,7 @@ function App() {
   );
 }
 function Chat({ close = undefined }) {
-  const { s, context, select, load } = useApp();
+  const { s, context, select, load, jump } = useApp();
   const [q, type] = useState("");
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -336,7 +337,7 @@ function Chat({ close = undefined }) {
   }, [s.tasks.at(-1)?.answer, s.tasks.length]);
   async function send(question) {
     if (!question.trim()) return;
-    await api("chat", { question, context });
+    await api("chat", { question, context: s.tasks.some(t => t.id === context) ? "" : context });
     type("");
     await load();
   }
@@ -352,8 +353,8 @@ function Chat({ close = undefined }) {
           </button>
         )}
       </div>
-      <small>nanobot · {s.gemini ? "Gemini" : "离线规则模式"}</small>
-      {context && (
+      <small>Nanobot · {s.gemini ? "Gemini 3.5 Flash-Lite" : "本地工具"}</small>
+      {context && !s.tasks.some(t => t.id === context) && (
         <button onClick={() => select("")}>
           当前单据 {context} <X />
         </button>
@@ -371,15 +372,15 @@ function Chat({ close = undefined }) {
             <div className="bubble">
               {t.answer || (t.state === "queued" ? "等待执行…" : "查询中…")}
             </div>
-            <small>
-              {t.channel} · {stamp(t.at)} · {t.id}
-            </small>
+            <button className="traceLink" onClick={() => jump(5, t.id)}>
+              <Activity /> {stamp(t.at)} · 执行轨迹 <ChevronRight />
+            </button>
           </div>
         ))}
         <div ref={end} />
       </div>
       <div className="bar">
-        {["查库存", "拣货清单", "同步订单"].map((x) => (
+        {["查库存", "拣货清单", "库存预警"].map((x) => (
           <button key={x} onClick={() => send(x)}>
             {x}
           </button>
@@ -406,6 +407,7 @@ function Chat({ close = undefined }) {
   );
 }
 function Home() {
+  const [bySku, setBySku] = useState(false);
   const { s, jump, act } = useApp(),
     packs = s.packages,
     wait = packs.filter((p) => p.state === "待打印"),
@@ -423,6 +425,7 @@ function Home() {
       (n, p) => n + Object.values<number>(p.raw).reduce((a, b) => a + b, 0),
       0,
     );
+  const picks = s.stock.map(({sku}) => wait.reduce((n, p) => n + (p.lines[sku] || 0), 0));
   const counts = s.shops.map((shop) =>
     packs
       .filter((p) => p.today && p.shop === shop && p.state !== "已取消")
@@ -465,7 +468,10 @@ function Home() {
       </div>
       <div className="card">
         <div className="bar">
-          <h3>各店商品件数</h3>
+          <div className="segment">
+            <button aria-pressed={!bySku} onClick={() => setBySku(false)}>各店商品件数</button>
+            <button aria-pressed={bySku} onClick={() => setBySku(true)}>按 SKU 拣货</button>
+          </div>
           <span className="push" />
           <small>
             今日 {new Set(today.map((p) => p.shop + p.order)).size} 单 ·{" "}
@@ -474,15 +480,15 @@ function Home() {
           </small>
         </div>
         <div className="bars">
-          {counts.map((n, i) => (
+          {(bySku ? picks : counts).map((n, i) => (
             <div key={i}>
               <b>{n}</b>
               <i
                 style={{
-                  height: Math.max(2, (100 * n) / Math.max(...counts, 1)),
+                  height: Math.max(2, (100 * n) / Math.max(...(bySku ? picks : counts), 1)),
                 }}
               />
-              <small>{s.shops[i].slice(-2)}</small>
+              <small>{bySku ? s.stock[i].sku : s.shops[i].slice(-2)}</small>
             </div>
           ))}
         </div>
@@ -928,7 +934,7 @@ function Returns() {
     setScan(null);
     const data = await api("scan", form(f));
     setScan(data);
-    if (data.codes.length === 1) await search(data.codes[0].text);
+    if (data.tracking) await search(data.tracking);
     else notify("请对照照片手动输入完整退货单号");
   }
   return (
@@ -948,6 +954,7 @@ function Returns() {
           </label>
           <input
             value={code}
+            size={27}
             placeholder="退货 Tracking Number"
             onChange={(e) => {
               type(e.target.value);
@@ -960,7 +967,7 @@ function Returns() {
           </button>
         </div>
         <p>
-          试用模拟退件{" "}
+          示例运单{" "}
           <button
             onClick={() => {
               attach(undefined);
@@ -974,6 +981,9 @@ function Returns() {
         {file && (
           <>
             <Preview file={file} scan={scan} />
+            {scan?.source === "OCR" && (
+              <p>OCR 识别的候选运单号 {scan.tracking}，请对照面单核实后再收货。</p>
+            )}
             <Vision
               file={file}
               kind="面单"
@@ -986,19 +996,20 @@ function Returns() {
         )}
         {found && (
           <div className="note">
-            {found.source} {found.missing && "未同步：" + found.missing}
+            <div className="bar">
+              {found.verified && <CheckCircle2 />}
+              <b>{found.verified ? "已匹配退件" : "待人工核验"}</b>
+              {scan?.tracking && <span className="chip good">{scan.source === "OCR" ? "RapidOCR · 印刷数字" : "ZXing · 条形码"}</span>}
+              <small>{found.source} {found.missing && "未同步：" + found.missing}</small>
+            </div>
             {found.returns.map((r) => (
-              <p key={r.id}>
-                {r.shop} · {r.id} · {r.parcel} · {r.original_order}{" "}
-                <button
-                  onClick={() =>
-                    navigator.clipboard.writeText(r.original_order)
-                  }
-                >
-                  复制原单号
-                </button>{" "}
-                · {r.sku} × {r.qty} · {r.tracking}
-              </p>
+              <div className="match" key={r.id}>
+                <div><small>店铺 / 退件</small>{r.shop} · {r.id}</div>
+                <div><small>原订单</small>{r.original_order}</div>
+                <div><small>包裹</small>{r.parcel}</div>
+                <div><small>仓库 SKU</small>{r.sku} × {r.qty}</div>
+                <button onClick={() => navigator.clipboard.writeText(r.original_order)}>复制原单号</button>
+              </div>
             ))}
             {found.verified ? (
               <button
@@ -1068,7 +1079,7 @@ function Preview({ file, scan }) {
 function Vision({ file, kind, onRead }) {
   const { s } = useApp();
   const [crop, set] = useState([0, 0, 100, 100]);
-  if (!s.gemini) return <p>Gemini 未启用 · 请人工核验</p>;
+  if (!s.gemini) return null;
   async function send() {
     const im = await createImageBitmap(file),
       c = document.createElement("canvas");
@@ -1135,9 +1146,11 @@ function Ticket({ t, initial }) {
   const locked = ["成功", "已提交", "处理中", "失败"].includes(t.appeal);
   return (
     <div className="card">
-      <h3>
-        {t.id} · {t.shop} · {t.sku} × {t.qty}
-      </h3>
+      <div className="bar">
+        <h3>{t.id} · {t.shop} · {t.sku} × {t.qty}</h3>
+        <span className="push" />
+        <span className="chip">原单 {t.original_order}</span>
+      </div>
       <p>
         {t.tracking} · {t.state} · {t.defect}
       </p>
@@ -1185,7 +1198,7 @@ function Ticket({ t, initial }) {
         证据与申诉 · <Chip v={t.appeal} />
       </h3>
       <p>
-        {due(s, t)} · {t.receipt} {t.feedback}
+        {[due(s, t), t.receipt, t.feedback].filter(Boolean).join(" · ")}
       </p>
       <div className="bar">
         {t.photos.map((p, i) => (
@@ -1201,14 +1214,17 @@ function Ticket({ t, initial }) {
               <option>面单</option>
               <option>商品</option>
             </select>
-            <input
-              type="file"
-              accept="image/*"
-              onChange={(e) => {
-                set(e.target.files[0]);
-                note("");
-              }}
-            />
+            <label className="file">
+              <Camera /> 上传{kind}照片
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(e) => {
+                  set(e.target.files[0]);
+                  note("");
+                }}
+              />
+            </label>
           </div>
           {file && (
             <>
@@ -1235,7 +1251,12 @@ function Ticket({ t, initial }) {
           )}
         </>
       )}
-      <p>请上传面单和商品证据照片，核对英文理由后提交。</p>
+      <div className="bar">
+        {["面单", "商品"].map(k => <span key={k} className={t.photos.some(p => p.kind === k) ? "chip good" : "chip warn"}>
+          {k}照片 · {t.photos.filter(p => p.kind === k).length} 张
+        </span>)}
+        <small>提交前核对证据与英文申诉理由</small>
+      </div>
       {t.templates[t.defect] && (
         <label>
           英文申诉模板{" "}
@@ -1251,12 +1272,12 @@ function Ticket({ t, initial }) {
           </select>
         </label>
       )}
-      <textarea
+      {t.templates[t.defect] && <textarea
         aria-label="英文申诉草稿"
         value={draft}
         disabled={locked}
         onChange={(e) => edit(e.target.value)}
-      />
+      />}
       {!locked && t.templates[t.defect] && (
         <div className="bar">
           <button onClick={() => act("draft", { ...version(t), draft })}>
@@ -1269,7 +1290,7 @@ function Ticket({ t, initial }) {
               act("submit", { ...version(t), draft })
             }
           >
-            确认提交 · Mock
+            提交申诉 · 演示仓
           </button>
         </div>
       )}
@@ -1328,18 +1349,45 @@ function Repair() {
   );
 }
 function Audit() {
-  const { s } = useApp(),
-    [q, type] = useState("");
+  const { s, context, select } = useApp();
+  const [q, type] = useState("");
+  const task = s.tasks.find(t => t.id === context);
+  const trace = s.events.filter(e => e.trace === context).reverse();
   return (
-    <div className="card">
-      <h2>操作流水与 Trace</h2>
+    <>
+      <h2>执行记录</h2>
+      <div className="card">
+        <div className="bar">
+          <h3>助手任务</h3>
+          <span className="push" />
+          <select aria-label="查看任务" value={task?.id || ""} onChange={e => select(e.target.value)}>
+            <option value="">全部流水</option>
+            {[...s.tasks].reverse().map(t => <option key={t.id} value={t.id}>
+              {stamp(t.at)} · {t.question.slice(0, 26)}
+            </option>)}
+          </select>
+        </div>
+        {task && <>
+          <p>{task.question}</p>
+          <small>{task.actor} · {task.channel} · {task.id}</small>
+          <div className="timeline">
+            {trace.map(e => <div key={e.id} className={e.kind === "权限拒绝" ? "blocked" : ""}>
+              <b>{e.kind === "任务 done" ? "执行完成" : e.kind}</b>
+              <small>{e.detail.reason || (e.detail.ms != null ? e.detail.ms + " ms" : e.sku || stamp(e.at))}</small>
+            </div>)}
+          </div>
+          <div className="note">{task.answer || "处理中…"}</div>
+        </>}
+      </div>
+      <div className="card">
+      <h3>{task ? "关联流水" : "操作流水"}</h3>
       <input
         value={q}
         onChange={(e) => type(e.target.value)}
         placeholder="任务号 / SKU / 操作人"
       />
       <Table heads="洛杉矶时间|员工|操作|对象 / SKU|明细">
-        {s.events
+        {(task ? trace : s.events)
           .filter((x) => JSON.stringify(x).includes(q))
           .map((e) => (
             <tr key={e.id}>
@@ -1360,6 +1408,7 @@ function Audit() {
           ))}
       </Table>
     </div>
+    </>
   );
 }
 function Settings() {
